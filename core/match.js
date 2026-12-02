@@ -75,7 +75,9 @@
   Match.prototype.setPlayerTarget = function (target) { this.playerTarget = target; };
   Match.prototype.setPlayerControl = function (control) {
     if (!control || !this.control || this.control.mode !== control.mode || this.control.hand !== control.hand || this.control.assist !== control.assist) {
-      this.stroke = this.strokeRequest = this.returnChoice = null;
+      // 自动发球抛球后已经定好击球时间，切换操控时仍需完成这一拍。
+      if (!this.autoServe || !this.stroke?.serveType) this.stroke = null;
+      this.strokeRequest = this.returnChoice = null;
       this.assistGuide = null;
       this.assistScan = 0;
     }

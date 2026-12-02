@@ -346,6 +346,22 @@ for (var level of K.DIFFICULTY_ORDER) {
     '最高点=' + aiOpening.peak.toFixed(2));
 }
 
+for (var change of [{assist:false}, {mode:'pose'}]) {
+  var changingServe = new PP.match.Match({difficulty:'novice',firstServer:'player',rng:()=>.5});
+  var control = {mode:'keyboard',hand:'right',assist:true,autoServe:false,move:[0,0]};
+  changingServe.setPlayerControl(control);
+  changingServe.requestServe('fast');
+  for (var tick = 0; tick < 120 && changingServe.rules.state !== 'toss'; tick++) {
+    changingServe.step(K.FIXED_DT);
+  }
+  var wasTossing = changingServe.rules.state === 'toss';
+  changingServe.setPlayerControl(Object.assign({},control,change));
+  var afterSwitch = playTicks(changingServe,150);
+  ok('已抛起的快球在' + (change.mode ? '切换输入方式' : '关闭自动接球') + '后照常发出',
+    wasTossing && afterSwitch.some(e => e.by === 'player' && e.serveType === 'fast') &&
+    afterSwitch.filter(e=>e.type==='bounce').slice(0,2).map(e=>e.side).join('/') === 'player/ai');
+}
+
 var standing = new PP.pipeline.Pipeline({match:assisted});
 var stanceOutput;
 for (var f=0;f<15;f++) {
