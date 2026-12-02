@@ -6,7 +6,7 @@
   const scriptUrl = document.currentScript.src;
   const assets = new URL(scriptUrl ? '../assets/heads/' : 'assets/heads/', scriptUrl || document.baseURI);
   const roster = new Set(['fan', 'ma', 'wang', 'harimoto', 'sun', 'ovtcharov']);
-  const version = 'fullbody-3';
+  const version = 'fullbody-4';
 
   const model = window.PP.wangModel;
   const buildFallback = model.buildHead;

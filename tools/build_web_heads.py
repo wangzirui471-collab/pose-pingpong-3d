@@ -88,7 +88,12 @@ def project_portrait(color, portrait, px, py, front):
     cheeks = 1 - smooth(101, 140, np.abs(px - 315))
     # 额头从发型几何接收轮廓，避免把参考里的旧刘海又画在皮肤上。
     hair_shadow = (1 - smooth(39, 91, sampled.mean(axis=1))) * (1 - smooth(202, 230, py))
-    weight = front * brow_to_chin * cheeks * (1 - hair_shadow)
+    # 侧脸投影接近原始正面图的轮廓时，避开像素里混入的深色背景。
+    value = sampled.mean(axis=1)
+    skin_warmth = sampled[:, 0] - sampled[:, 2]
+    side = smooth(63, 112, np.abs(px - 315))
+    backdrop = (1 - smooth(5, 28, skin_warmth)) * (1 - smooth(75, 118, value))
+    weight = front * brow_to_chin * cheeks * (1 - hair_shadow) * (1 - side * backdrop)
     color += (sampled - color) * weight[:, None]
 
 
