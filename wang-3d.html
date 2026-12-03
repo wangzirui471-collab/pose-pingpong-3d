@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>王楚钦 · 三维人物建模展示</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: dark;
+  font-family: "PingFang SC","Microsoft YaHei UI","Noto Sans SC",sans-serif;
+  --bg: #18202b;
+  --panel: rgba(20, 27, 38, 0.86);
+  --line: rgba(148, 163, 184, 0.24);
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --accent: #f2c78f;
+  --accent-text: #221710;
+  --sky: #7dd3fc;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--bg);
+  color: var(--text);
+  user-select: none;
+  -webkit-user-select: none;
+}
+#gl {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+.top-bar {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 12px;
+  right: 12px;
+  z-index: 3;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  pointer-events: none;
+}
+.badge-card {
+  pointer-events: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 14px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.7);
+  flex: none;
+}
+.sub-text {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.stat-pill {
+  font-size: 11px;
+  color: var(--sky);
+  white-space: nowrap;
+  padding: 7px 11px;
+}
+.loading-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: rgba(24, 32, 43, 0.88);
+  transition: opacity 0.28s ease;
+}
+.loading-mask.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+.spinner {
+  width: 34px;
+  height: 34px;
+  border: 3px solid rgba(242, 199, 143, 0.25);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.85s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading-text {
+  font-size: 14px;
+  color: var(--text);
+}
+.bottom-dock {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.gesture-tip {
+  font-size: 12px;
+  color: rgba(226, 232, 240, 0.82);
+  background: rgba(15, 23, 42, 0.58);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 999px;
+  padding: 5px 12px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.toolbar {
+  pointer-events: auto;
+  width: min(560px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 8px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+}
+.btn {
+  appearance: none;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.82);
+  color: var(--text);
+  border-radius: 11px;
+  min-height: 40px;
+  padding: 8px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+.btn:active { transform: scale(0.97); }
+.btn.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: transparent;
+  font-weight: 700;
+}
+.err-box {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10;
+  width: min(340px, calc(100vw - 32px));
+  background: rgba(30, 20, 24, 0.94);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  border-radius: 14px;
+  padding: 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #fecaca;
+}
+@media (max-width: 420px) {
+  .title-row { font-size: 15px; }
+  .sub-text { font-size: 11px; }
+  .btn { font-size: 12px; min-height: 38px; }
+}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<header class="top-bar">
+  <div class="badge-card">
+    <div class="title-row"><span class="dot"></span><span>王楚钦 · 三维人物模型</span></div>
+    <div class="sub-text" id="subtitle">蓬松偏分括号碎盖 · 国乒红衣左手横拍</div>
+  </div>
+  <div class="badge-card stat-pill" id="stat_badge">模型准备中…</div>
+</header>
+
+<div class="loading-mask" id="loading_mask">
+  <div class="spinner"></div>
+  <div class="loading-text" id="loading_text">正在加载王楚钦高清三维建模，请稍候…</div>
+</div>
+
+<footer class="bottom-dock">
+  <div class="gesture-tip">单指拖动 360° 旋转 · 双指缩放远近</div>
+  <div class="toolbar">
+    <button class="btn active" id="btn_full" type="button">全身视图</button>
+    <button class="btn" id="btn_head" type="button">头部特写</button>
+    <button class="btn active" id="btn_color" type="button">彩色贴图</button>
+    <button class="btn" id="btn_wire" type="button">灰模线框</button>
+    <button class="btn active" id="btn_spin" type="button">自动旋转：开</button>
+    <button class="btn" id="btn_reset" type="button">视角复位</button>
+  </div>
+</footer>
+
+<div class="err-box" id="err_box" hidden></div>
+
+<script>
+window.PP_ARENA_ART = {
+  stands: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+};
+</script>
+<script src="vendor/three.min.js"></script>
+<script src="vendor/GLTFLoader.js"></script>
+<script src="core/constants.js"></script>
+<script src="core/physics.js"></script>
+<script src="core/court.js"></script>
+<script>
+window.PP = window.PP || {};
+window.PP.wangModel = {
+  buildHead: function (three, skin, character) {
+    var g = new three.Group();
+    g.name = (character || 'wang') + ' head';
+    return g;
+  }
+};
+</script>
+<script src="render/roster-heads.js"></script>
+<script>
+(function () {
+  var rawBuild = window.PP && window.PP.wangModel && window.PP.wangModel.buildHead;
+  if (rawBuild) {
+    window.PP.wangModel.buildHead = function (three, skin, character) {
+      if (character !== 'wang') return new three.Group();
+      return rawBuild(three, skin, character);
+    };
+  }
+})();
+</script>
+<script src="render/athlete-mesh.js"></script>
+<script src="render/athlete-body-data.js"></script>
+<script src="render/athlete-rig.js"></script>
+<script src="render/hand-mesh.js"></script>
+<script src="render/scene3d.js"></script>
+
+<script>
+(function () {
+  'use strict';
+
+  var errBox = document.getElementById('err_box');
+  function showError(msg) {
+    errBox.hidden = false;
+    errBox.textContent = '三维画面加载遇到问题：' + msg;
+    document.getElementById('loading_mask').classList.add('hidden');
+  }
+
+  try {
+    var canvas = document.getElementById('gl');
+    var T = window.THREE;
+    var s3d = new window.PP.render3d.Scene3D(canvas, { view: 'court' });
+    s3d.render = function () {};
+    s3d.update = function () {};
+
+    var scene = s3d.scene;
+    var renderer = s3d.renderer;
+    var ai = s3d.ai;
+    var studioBg = new T.Color(0x18202b);
+
+    // 只保留王楚钦角色与灯光，隐藏球馆、球台和己方球员
+    for (var i = 0; i < scene.children.length; i++) {
+      var child = scene.children[i];
+      if (child !== ai.root && !child.isLight) child.visible = false;
+    }
+    scene.background = studioBg;
+    scene.fog = null;
+
+    // 补充柔和的三点棚拍光，照亮正面、发丝与背部
+    var fillLight = new T.DirectionalLight(0xe6eeff, 0.55);
+    fillLight.position.set(-2.6, 2.2, 2.8);
+    scene.add(fillLight);
+
+    var backLight = new T.DirectionalLight(0xdbeafe, 0.62);
+    backLight.position.set(1.8, 2.5, -3.2);
+    scene.add(backLight);
+
+    var sideLight = new T.DirectionalLight(0xfff4e8, 0.45);
+    sideLight.position.set(3.1, 1.9, 1.6);
+    scene.add(sideLight);
+
+    // 让王楚钦稳定站立在场景原点 (0, 0, 0)，左手横拍标准准备姿态
+    ai.root.position.set(0, 0, 0);
+    var standSnap = {
+      aiStance: { x: 0, z: 0, vx: 0, vz: 0 },
+      aiHand: 'left',
+      aiPlan: null,
+      aiServeProgress: null,
+      aiPaddle: { p: [0.25, 1.05, 0.355], n: [0.16, 0.14, 1] },
+      rules: { state: 'ready' },
+      ball: { alive: false }
+    };
+    for (var step = 0; step < 30; step++) {
+      s3d._updateOpponent(standSnap, 0.05);
+    }
+    ai.head.rotation.set(0, 0, 0);
+    ai.root.updateMatrixWorld(true);
+
+    // 脚底圆形展示底座
+    var pedestal = new T.Mesh(
+      new T.CylinderGeometry(0.46, 0.49, 0.022, 48),
+      new T.MeshStandardMaterial({ color: 0x263140, roughness: 0.85, metalness: 0.1 })
+    );
+    pedestal.position.set(0, -0.012, 0.03);
+    pedestal.receiveShadow = true;
+    scene.add(pedestal);
+
+    // 灰模线框材质（蒙皮身体启用 skinning: true 保持动作不变形）
+    var claySkinned = new T.MeshStandardMaterial({
+      color: 0xc2cad6, roughness: 0.70, metalness: 0.04,
+      skinning: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+    });
+    var clayRigid = new T.MeshStandardMaterial({
+      color: 0xc2cad6, roughness: 0.70, metalness: 0.04,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+    });
+    var wireSkinned = new T.MeshBasicMaterial({
+      color: 0x0e2a47, wireframe: true, transparent: true, opacity: 0.34, skinning: true, depthWrite: false
+    });
+    var wireRigidLow = new T.MeshBasicMaterial({
+      color: 0x0e2a47, wireframe: true, transparent: true, opacity: 0.28, depthWrite: false
+    });
+    var wireRigidDense = new T.MeshBasicMaterial({
+      color: 0x0e2a47, wireframe: true, transparent: true, opacity: 0.09, depthWrite: false
+    });
+    var wireHeadFace = new T.MeshBasicMaterial({
+      color: 0x0e2a47, wireframe: true, transparent: true, opacity: 0.18, depthWrite: false
+    });
+
+    function cacheOrigMaterials() {
+      ai.root.traverse(function (node) {
+        if (node.isMesh && !node.userData.__wangOrigMat) {
+          node.userData.__wangOrigMat = node.material;
+        }
+      });
+    }
+    cacheOrigMaterials();
+
+    function applyOrigMaterials() {
+      ai.root.traverse(function (node) {
+        if (node.isMesh && node.userData.__wangOrigMat) {
+          node.material = node.userData.__wangOrigMat;
+        }
+      });
+    }
+
+    function applyClayMaterials() {
+      cacheOrigMaterials();
+      ai.root.traverse(function (node) {
+        if (node.isMesh) {
+          node.material = node.isSkinnedMesh ? claySkinned : clayRigid;
+        }
+      });
+    }
+
+    function applyWireMaterials() {
+      cacheOrigMaterials();
+      ai.root.traverse(function (node) {
+        if (!node.isMesh) return;
+        if (node.isSkinnedMesh) {
+          node.material = wireSkinned;
+          return;
+        }
+        var name = node.name || '';
+        if (name.indexOf('头模') >= 0) {
+          node.material = wireHeadFace;
+          return;
+        }
+        var pos = node.geometry && node.geometry.getAttribute('position');
+        node.material = (pos && pos.count > 8000) ? wireRigidDense : wireRigidLow;
+      });
+    }
+
+    // 轨道相机控制状态
+    var camera = new T.PerspectiveCamera(34, 1, 0.05, 40);
+    var headPos = new T.Vector3();
+    ai.head.getWorldPosition(headPos);
+
+    var state = {
+      view: 'full',      // 'full' | 'head'
+      mode: 'color',     // 'color' | 'wire'
+      autoSpin: true,
+      headLoaded: false,
+      yaw: 0.18,
+      pitch: 0.12,
+      dist: 4.5,
+      target: new T.Vector3(0, 0.92, 0.03),
+      curYaw: 0.18,
+      curPitch: 0.12,
+      curDist: 4.5,
+      curTarget: new T.Vector3(0, 0.92, 0.03)
+    };
+
+    function getDefaultDist(viewName) {
+      var w = window.innerWidth || 390;
+      var h = window.innerHeight || 844;
+      var aspect = Math.max(0.35, w / h);
+      var tanHalf = Math.tan(T.MathUtils.degToRad(17));
+      if (viewName === 'head') {
+        return Math.max(0.84, 0.42 / (2 * tanHalf * aspect));
+      }
+      return Math.max(3.65, 1.44 / (2 * tanHalf * aspect));
+    }
+
+    function applyViewPreset(viewName, resetAngle) {
+      state.view = viewName;
+      ai.head.getWorldPosition(headPos);
+      if (viewName === 'head') {
+        state.target.set(headPos.x, headPos.y + 0.015, headPos.z);
+        state.dist = getDefaultDist('head');
+        if (resetAngle) {
+          state.yaw = 0.0;
+          state.pitch = 0.05;
+        }
+      } else {
+        var topY = Math.max(headPos.y + 0.16, 1.78);
+        state.target.set(0, topY * 0.5 - 0.02, 0.04);
+        state.dist = getDefaultDist('full');
+        if (resetAngle) {
+          state.yaw = 0.15;
+          state.pitch = 0.12;
+        }
+      }
+      updateButtons();
+    }
+
+    function setMode(mode) {
+      state.mode = mode === 'wire' ? 'wire' : 'color';
+      if (state.mode === 'color') applyOrigMaterials();
+      updateButtons();
+    }
+
+    function resize() {
+      var w = window.innerWidth || 390;
+      var h = window.innerHeight || 844;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+
+    // UI 按钮同步与点击
+    var btnFull = document.getElementById('btn_full');
+    var btnHead = document.getElementById('btn_head');
+    var btnColor = document.getElementById('btn_color');
+    var btnWire = document.getElementById('btn_wire');
+    var btnSpin = document.getElementById('btn_spin');
+    var btnReset = document.getElementById('btn_reset');
+    var statBadge = document.getElementById('stat_badge');
+    var loadingMask = document.getElementById('loading_mask');
+
+    function updateButtons() {
+      btnFull.classList.toggle('active', state.view === 'full');
+      btnHead.classList.toggle('active', state.view === 'head');
+      btnColor.classList.toggle('active', state.mode === 'color');
+      btnWire.classList.toggle('active', state.mode === 'wire');
+      btnSpin.classList.toggle('active', state.autoSpin);
+      btnSpin.textContent = state.autoSpin ? '自动旋转：开' : '自动旋转：关';
+    }
+
+    btnFull.addEventListener('click', function () { applyViewPreset('full', false); });
+    btnHead.addEventListener('click', function () { applyViewPreset('head', false); });
+    btnColor.addEventListener('click', function () { setMode('color'); });
+    btnWire.addEventListener('click', function () { setMode('wire'); });
+    btnSpin.addEventListener('click', function () {
+      state.autoSpin = !state.autoSpin;
+      updateButtons();
+    });
+    btnReset.addEventListener('click', function () { applyViewPreset(state.view, true); });
+
+    // 手势交互：单指旋转 + 双指捏合缩放 + 桌面鼠标拖拽/滚轮
+    var dragging = false;
+    var lastX = 0, lastY = 0, lastPinch = 0;
+
+    function clampDist(d) {
+      return state.view === 'head'
+        ? Math.max(0.45, Math.min(2.4, d))
+        : Math.max(1.5, Math.min(7.5, d));
+    }
+    function clampPitch(p) {
+      return Math.max(-0.55, Math.min(0.85, p));
+    }
+
+    canvas.addEventListener('touchstart', function (e) {
+      e.preventDefault();
+      if (state.autoSpin) {
+        state.autoSpin = false;
+        updateButtons();
+      }
+      if (e.touches.length === 1) {
+        dragging = true;
+        lastX = e.touches[0].clientX;
+        lastY = e.touches[0].clientY;
+      } else if (e.touches.length >= 2) {
+        dragging = false;
+        var dx = e.touches[0].clientX - e.touches[1].clientX;
+        var dy = e.touches[0].clientY - e.touches[1].clientY;
+        lastPinch = Math.hypot(dx, dy);
+      }
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', function (e) {
+      e.preventDefault();
+      if (e.touches.length === 1 && dragging) {
+        var dx = e.touches[0].clientX - lastX;
+        var dy = e.touches[0].clientY - lastY;
+        lastX = e.touches[0].clientX;
+        lastY = e.touches[0].clientY;
+        state.yaw -= dx * 0.0095;
+        state.pitch = clampPitch(state.pitch + dy * 0.007);
+      } else if (e.touches.length >= 2) {
+        var pdx = e.touches[0].clientX - e.touches[1].clientX;
+        var pdy = e.touches[0].clientY - e.touches[1].clientY;
+        var d = Math.hypot(pdx, pdy);
+        if (lastPinch > 4) {
+          state.dist = clampDist(state.dist * (lastPinch / Math.max(4, d)));
+        }
+        lastPinch = d;
+      }
+    }, { passive: false });
+
+    canvas.addEventListener('touchend', function (e) {
+      if (e.touches.length === 1) {
+        dragging = true;
+        lastX = e.touches[0].clientX;
+        lastY = e.touches[0].clientY;
+      } else if (e.touches.length === 0) {
+        dragging = false;
+        lastPinch = 0;
+      }
+    });
+    canvas.addEventListener('touchcancel', function () {
+      dragging = false;
+      lastPinch = 0;
+    });
+
+    canvas.addEventListener('mousedown', function (e) {
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (state.autoSpin) {
+        state.autoSpin = false;
+        updateButtons();
+      }
+    });
+    window.addEventListener('mousemove', function (e) {
+      if (!dragging) return;
+      var dx = e.clientX - lastX;
+      var dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      state.yaw -= dx * 0.008;
+      state.pitch = clampPitch(state.pitch + dy * 0.006);
+    });
+    window.addEventListener('mouseup', function () { dragging = false; });
+    canvas.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      state.dist = clampDist(state.dist * (e.deltaY > 0 ? 1.09 : 0.92));
+    }, { passive: false });
+
+    window.addEventListener('resize', function () {
+      resize();
+      if (!dragging) {
+        state.dist = getDefaultDist(state.view);
+      }
+    });
+
+    function refreshStats() {
+      var vCount = 0;
+      var tCount = 0;
+      ai.root.traverse(function (n) {
+        if (!n.isMesh) return;
+        var pos = n.geometry && n.geometry.getAttribute('position');
+        var v = pos ? pos.count : 0;
+        var t = n.geometry.index ? Math.round(n.geometry.index.count / 3) : Math.round(v / 3);
+        vCount += v;
+        tCount += t;
+      });
+      statBadge.textContent = vCount.toLocaleString('zh-CN') + ' 顶点 · ' + tCount.toLocaleString('zh-CN') + ' 面片';
+    }
+
+    resize();
+    applyViewPreset('full', true);
+    state.curYaw = state.yaw;
+    state.curPitch = state.pitch;
+    state.curDist = state.dist;
+    state.curTarget.copy(state.target);
+
+    var lastTime = performance.now();
+    function renderNow() {
+      var cosP = Math.cos(state.curPitch);
+      camera.position.set(
+        state.curTarget.x + Math.sin(state.curYaw) * cosP * state.curDist,
+        state.curTarget.y + Math.sin(state.curPitch) * state.curDist,
+        state.curTarget.z + Math.cos(state.curYaw) * cosP * state.curDist
+      );
+      camera.lookAt(state.curTarget);
+
+      if (state.mode === 'wire') {
+        scene.background = studioBg;
+        renderer.autoClear = true;
+        applyClayMaterials();
+        renderer.render(scene, camera);
+
+        scene.background = null;
+        renderer.autoClear = false;
+        applyWireMaterials();
+        renderer.render(scene, camera);
+
+        scene.background = studioBg;
+        renderer.autoClear = true;
+      } else {
+        scene.background = studioBg;
+        renderer.autoClear = true;
+        applyOrigMaterials();
+        renderer.render(scene, camera);
+      }
+    }
+
+    function tick(now) {
+      var dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      if (!state.headLoaded) {
+        var headObj = ai.head && ai.head.children && ai.head.children[0];
+        if (headObj && headObj.userData && headObj.userData.modelSource === 'web-roster') {
+          state.headLoaded = true;
+          loadingMask.classList.add('hidden');
+          cacheOrigMaterials();
+          refreshStats();
+        }
+      }
+
+      if (state.autoSpin && !dragging) {
+        state.yaw += dt * 0.42;
+      }
+      var k = 1 - Math.exp(-dt * 10);
+      state.curYaw += (state.yaw - state.curYaw) * k;
+      state.curPitch += (state.pitch - state.curPitch) * k;
+      state.curDist += (state.dist - state.curDist) * k;
+      state.curTarget.lerp(state.target, k);
+
+      renderNow();
+      requestAnimationFrame(tick);
+    }
+
+    requestAnimationFrame(tick);
+
+    window.__WANG3D = {
+      status: function () {
+        return {
+          ready: true,
+          headLoaded: state.headLoaded,
+          view: state.view,
+          mode: state.mode,
+          autoSpin: state.autoSpin
+        };
+      },
+      setView: function (v) {
+        applyViewPreset(v === 'head' ? 'head' : 'full', true);
+        state.curYaw = state.yaw;
+        state.curPitch = state.pitch;
+        state.curDist = state.dist;
+        state.curTarget.copy(state.target);
+        renderNow();
+      },
+      setMode: function (m) {
+        setMode(m);
+        renderNow();
+      },
+      setSpin: function (on) {
+        state.autoSpin = !!on;
+        updateButtons();
+      }
+    };
+  } catch (e) {
+    showError(e && e.message ? e.message : String(e));
+  }
+})();
+</script>
+</body>
+</html>
