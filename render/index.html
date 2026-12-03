@@ -215,6 +215,7 @@ body.lobby #brand,body.lobby #top,body.lobby #bottom,body.lobby #hint,body.lobby
     <div class="competitor ai"><span id="s_opponent">王楚钦</span><strong id="sa">0</strong></div>
   </div>
   <div class="score-meta"><span id="s_state">准备开球</span><span>发球 <b id="s_server">你</b></span><b id="s_diff">新手</b></div>
+  <div class="score-meta" id="set-score" hidden></div>
 </section>
 <main id="lobby" class="ui" aria-labelledby="lobby_title">
   <div class="lobby-kicker"><span></span> 单打挑战</div>
@@ -233,7 +234,7 @@ body.lobby #brand,body.lobby #top,body.lobby #bottom,body.lobby #hint,body.lobby
       <button class="opponent-choice" data-opponent="sun" aria-pressed="false">孙颖莎 <small>快速衔接</small></button>
     </div>
   </div>
-  <div class="lobby-buttons"><button class="start-match" id="b_start">上台对打 <i aria-hidden="true">↗</i></button><button class="control" id="b_live">连接感知台</button></div>
+  <div class="lobby-buttons"><select id="best-of" class="control" aria-label="单打赛制"><option value="1">单局</option><option value="3">三局两胜</option><option value="5">五局三胜</option><option value="7">七局四胜</option></select><button class="start-match" id="b_start">上台对打 <i aria-hidden="true">↗</i></button><button class="control" id="b_live">连接感知台</button></div>
 </main>
 <details id="settings" class="ui"><summary class="menu-label">☷ 设置</summary>
   <div class="menu panel">

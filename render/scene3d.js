@@ -762,6 +762,7 @@
     stands.position.set(0,3.64,-6.35);
     this.scene.add(stands);
     this.venueTexture = standsTex;
+    this.courtEnd = 1;
 
     var lineMat = new T.MeshBasicMaterial({ color: 0x825969 });
     [[-2.6, 0, 0.018, 7.0], [2.6, 0, 0.018, 7.0],
@@ -1289,6 +1290,14 @@
     this.resize();
   };
   Scene3D.prototype.quality = function () { return this.perf.label; };
+
+  Scene3D.prototype.setCourtEnd = function (end) {
+    if (this.courtEnd === end) return;
+    this.courtEnd = end;
+    // 镜头跟随玩家，换边后按对端视角翻转看台方向。
+    this.venueTexture.repeat.x = end;
+    this.venueTexture.offset.x = end === 1 ? 0 : 1;
+  };
 
   Scene3D.prototype.render = function () { this.renderer.render(this.scene, this.camera); };
 

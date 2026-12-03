@@ -6,6 +6,8 @@
 - 右上的持拍按钮可切换左右手。设置的「输入与持拍」可选球员横板或直板练习。刷新保留两项选择。
 - 电脑用 WASD 走位，用空格组合球技和发球，按 V 切换视角。
 - 支持自动接发球和四档难度。可操控樊振东、马龙，挑战王楚钦、张本智和、奥恰洛夫、孙颖莎。使用感知台时可运行本地桥接，键盘和触屏不需要桥接。
+- 单打支持单局、三局两胜、五局三胜和七局四胜。每局 11 分，10 平后逐分换发并须领先 2 分。多局交替先发与换边，决胜局先到 5 分换边。
+- 发球判定检查端线、抛球高度、下落时击球和两次落台。只有符合规则的擦网发球重发。有效比赛时间满 10 分钟且总比分未到 18 分时，按轮换发球法计分。游戏判定依据虚拟球与球拍数据，实体遮挡、非持拍手触台等动作需要现场观察。 [国际乒联 2026 规则](https://db.ittf.com/sites/default/files/public/2026-02/2026_Statutes_v1_consolidated_tc.pdf#page=39)
 
 - 测试命令为 **node tests/run.js**、**node tests/forehand.js** 和 **node tests/athlete-head.js**。安装 Playwright 后可运行 **node tests/first-person-browser.cjs**，检查四种画面尺寸下的第一人称袖口与球场遮挡。
 - 发布静态页可运行 **python tools/build_single.py --output index.html**。同时发布 `assets/heads` 中的 GLB。静态页面不依赖 API、登录服务或数据库。

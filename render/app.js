@@ -322,8 +322,10 @@
     panel.open = false;
     setServeOptions(false);
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    match.reset('player');
+    match.rules.bestOf = Number($('best-of').value);
+    match.reset(match.rules.bestOf > 1 && Math.random() < .5 ? 'ai' : 'player');
     $('over').hidden = true;
+    setText('b_rematch','再打一局');
     clearKeys();
     setText('s_last', '空格发球');
   }
@@ -417,7 +419,12 @@
   $('b_forefit').onclick = function () { capture('forehand'); };
   $('b_backfit').onclick = function () { capture('backhand'); };
   $('b_reset').onclick = beginMatch;
-  $('b_rematch').onclick = restart;
+  $('b_rematch').onclick = function () {
+    if (match.advanceGame()) {
+      $('over').hidden = true;
+      clearKeys();
+    } else restart();
+  };
   $('b_help').onclick = toggleHelp;
   $('b_closehelp').onclick = toggleHelp;
   function bindTouchButton(button,action) {
@@ -590,6 +597,9 @@
     for (var option of handOptions) option.disabled = handLocked;
     setText('sp', rules.score.player);
     setText('sa', rules.score.ai);
+    $('set-score').hidden = rules.bestOf === 1 && !rules.expedite;
+    setText('set-score', '第 '+rules.gameNumber+' 局 · 局分 '+rules.gameWins.player+' : '+rules.gameWins.ai+
+      ' · '+(rules.playerEnd === 1 ? 'A 端' : 'B 端')+(rules.expedite ? ' · 轮换发球法' : ''));
     var serverName = rules.server === 'player' ? '你' : opponents[opponent];
     setText('s_server', serverName + ' · ' + rules.serveNumber + '/' + rules.servesPerTurn);
     var ready = rules.state === 'ready' && rules.server === 'player';
@@ -609,7 +619,8 @@
     $('b_toss').hidden = input.assist || !ready || snapshot.serveWaiting;
     $('manual-strokes').hidden = input.assist || input.mode !== 'keyboard' || ready || rules.state === 'toss' && snapshot.serveWaiting;
     var status = rules.state === 'rally' ? '回合进行中' : rules.state === 'point' ? '一分结束'
-      : rules.state === 'toss' ? serverName + '抛球中' : rules.state === 'let' ? '擦网重发'
+      : rules.state === 'toss' ? serverName + '抛球中' : rules.state === 'let' ? '重发'
+      : rules.state === 'game' ? '本局结束'
       : rules.state === 'over' ? '比赛结束' : ready ? '轮到你发球' : serverName + '准备发球';
     if (snapshot.serveWaiting && rules.state === 'ready') status = '准备抛球';
     if (poseWaiting(out)) status = '等待体感标定';
@@ -646,7 +657,7 @@
       } else if (event.type === 'swing_miss') {
         setText('s_last', '未击中 · 调整步法和挥拍时机');
       } else if (event.type === 'let') {
-        toast('擦网重发', '原发球方继续发球');
+        toast('重发', event.reason);
       } else if (event.type === 'net') {
         setText('s_last', event.crossed ? '擦网过球' : '球碰网后落回');
       } else if (event.type === 'bounce' && event.edge) {
@@ -654,10 +665,17 @@
       } else if (event.type === 'point') {
         toast((event.winner === 'player' ? players[match.playerKey] : opponents[opponent]) + '得分',
           event.winner === 'ai' ? event.reason.replace('对方漏接', '你漏接') : event.reason);
-      } else if (event.type === 'over') {
+      } else if (event.type === 'game' || event.type === 'over') {
+        var final = event.type === 'over';
+        setText('b_rematch', final ? '再打一场' : '开始下一局');
         setText('over_title', event.winner === 'player' ? '你赢了' : opponents[opponent] + '获胜');
-        setText('over_sub', '最终比分 ' + rules.score.player + ' 比 ' + rules.score.ai);
+        setText('over_sub', rules.bestOf === 1 ? '比分 ' + rules.score.player + ' 比 ' + rules.score.ai
+          : '局分 ' + rules.gameWins.player + ' 比 ' + rules.gameWins.ai + ' · 本局 ' + rules.score.player + ' 比 ' + rules.score.ai);
         $('over').hidden = false;
+      } else if (event.type === 'next_game') {
+        $('over').hidden = true;
+      } else if (event.type === 'ends') {
+        toast('交换场地', rules.playerEnd === 1 ? '你现在位于 A 端' : '你现在位于 B 端');
       }
     }
 
@@ -724,6 +742,7 @@
     match.setPlayerControl(input);
     var events = match.step(help.hidden && isPlaying && (!poseWaiting(out) || match.autoServe) ? dt : 0, out.target);
     var snapshot = match.snapshot();
+    scene.setCourtEnd(snapshot.rules.playerEnd);
     scene.setAim(isPlaying && input.mode === 'keyboard' && !input.assist ? aim : null);
     scene.update(snapshot, input.mode === 'pose' ? out : null, events, dt);
     scene.render();

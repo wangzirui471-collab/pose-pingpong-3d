@@ -21,7 +21,7 @@
   function Match(opts) {
     opts = opts || {};
     this.difficulty = opts.difficulty || 'normal';
-    this.rules = new R.Rules({ firstServer: opts.firstServer || 'player' });
+    this.rules = new R.Rules({ firstServer: opts.firstServer || 'player', bestOf:opts.bestOf });
     this.opponentKey = Object.hasOwn(A.CHARACTERS,opts.opponent) ? opts.opponent : 'wang';
     this.playerKey = opts.player === 'ma' ? 'ma' : 'fan';
     this.rng = opts.rng;
@@ -237,18 +237,42 @@
   };
 
   Match.prototype._award = function (events, winner, reason) {
+    var end = this.rules.playerEnd;
     this.rules.award(winner, reason);
     this.strokeRequest = this.returnChoice = null;
     this.autoServe = this.aiDelivery = this.assistGuide = null;
     this._emit(events, { type: 'point', winner: winner, reason: reason,
                          score: { player: this.rules.score.player, ai: this.rules.score.ai } });
     this.pointHold = 0;
+    if (this.rules.playerEnd !== end) this._emit(events,{type:'ends'});
+    if (this.rules.state === 'game') this._emit(events,{type:'game',winner:winner});
     if (this.rules.over) this._emit(events, { type: 'over', winner: this.rules.winner });
+  };
+
+  Match.prototype._let = function (events, result) {
+    this.rules.state = 'let';
+    this.rules.lastReason = result.reason;
+    if (this.ball) this.ball.alive = false;
+    this.stroke = this.strokeRequest = this.returnChoice = this.assistGuide = null;
+    this.autoServe = this.aiDelivery = null;
+    this.pointHold = 0;
+    this._emit(events,{type:'let',reason:result.reason,server:this.rules.server});
+  };
+
+  Match.prototype.advanceGame = function () {
+    if (!this.rules.nextGame()) return false;
+    this.ball = this.stroke = null;
+    this.playerStance = C.stance();
+    this.playerPaddle = new P.Paddle('player');
+    this.opponent = new A.Opponent(this.difficulty,{rng:this.rng,character:this.opponentKey});
+    this.readyClock = this.pointHold = 0;
+    return true;
   };
 
   Match.prototype._handleHit = function (events, by, ball, technique, contactVy) {
     var serving = this.rules.state === 'toss';
     var res = this.rules.onHit(by, ball, contactVy);
+    if (res?.let) { this._let(events,res); return; }
     if (serving && !res) this.stats.rallies++;
     if (by === 'player' && technique?.assisted && !technique.serveType) this.returnChoice = null;
     var kind = technique && technique.kind || 'drive';
@@ -444,6 +468,8 @@
     var rules = this.rules;
     C.movePlayer(this.playerStance, this.autoServe || (this.control && this.control.pausedInput ? null : this.control), h);
     this._advanceAutoServe();
+    var timedLet = rules.elapse(h);
+    if (timedLet) { this._let(events,timedLet); return; }
 
     // --- 准备发球 ---
     if (rules.state === 'ready') {
@@ -481,12 +507,7 @@
           var res = rules.onEvent(ev);
           if (res?.point) { this._award(events,res.winner,res.reason); break; }
           if (res?.let) {
-            rules.state = 'let';
-            rules.lastReason = res.reason;
-            this.ball.alive = false;
-            this.stroke = this.strokeRequest = this.returnChoice = this.assistGuide = null;
-            this.pointHold = 0;
-            this._emit(events,{type:'let',reason:res.reason,server:rules.server});
+            this._let(events,res);
             break;
           }
         } else if (rules.state === 'toss' && (ev.type === 'out' || ev.type === 'bounce' || ev.type === 'net')) {
@@ -494,6 +515,8 @@
           break;
         }
       }
+      var flight = rules.onFlight(this.ball);
+      if (flight) this._award(events,flight.winner,flight.reason);
     }
 
     var aiToss = rules.state === 'toss' && rules.server === 'ai';
@@ -512,12 +535,13 @@
       }
       this.playerPaddle.update(h, poseActive ? target : { p: [this.playerStance.x, 1.01, this.playerStance.z - .3] });
       var activeBall = !aiToss && this.ball && this.ball.alive && (rules.state === 'toss' || rules.state === 'rally');
-      var legalStroke = activeBall && (!this.control || rules.state === 'toss' || (C.receiverReady(rules, 'player') &&
-        C.returnReach(this.playerStance, this.ball.p, target?.technique?.side, this.control.hand)));
+      var beforeBounce = rules.state === 'rally' && !rules.rally.landed;
+      var legalStroke = activeBall && (!this.control || rules.state === 'toss' ||
+        C.returnReach(this.playerStance, this.ball.p, target?.technique?.side, this.control.hand));
       if (poseActive && legalStroke) {
         var vyBefore = this.ball.v[1];
         var hit = this.playerPaddle.tryHit(this.ball, {
-          aimAssist: K.DIFFICULTY[this.difficulty].playerAimAssist,
+          aimAssist: beforeBounce ? 0 : K.DIFFICULTY[this.difficulty].playerAimAssist,
           gesture: this.control && rules.state === 'rally' ? target?.technique : null
         });
         if (hit) this._handleHit(events, 'player', this.ball, rules.state === 'toss'
@@ -533,10 +557,13 @@
     }
 
     // 得分或合法擦网后再开始下一次发球。
-    if (rules.state === 'point' || rules.state === 'let') {
+    if (rules.state === 'point' || rules.state === 'let' || rules.state === 'game') {
       this.pointHold += h;
-      if (this.pointHold > (rules.state === 'let' ? .85 : 1.2)) {
-        rules.nextPoint();
+      if (this.pointHold > (rules.state === 'game' ? 60 : rules.state === 'let' ? .85 : 1.2)) {
+        if (this.advanceGame()) {
+          this._emit(events,{type:'ends'});
+          this._emit(events,{type:'next_game'});
+        } else rules.nextPoint();
         this.ball = null;
         this.readyClock = 0;
         this._emit(events, { type: 'next_point', server: rules.server });

@@ -145,6 +145,8 @@ pad.v = [0, 0, -3];
 var fast = V.makeBall([0, 0.98, 1.65], [0, 0, 4.0], [0, 0, 0], { lastTouch: 'ai' });
 pad.lastHitAt = -10;
 var hit2 = pad.tryHit(fast, {});
+var newBall = V.makeBall([pad.p[0],pad.p[1],pad.p[2]-.01],[0,0,3],[0,0,0],{lastTouch:'ai'});
+ok('快速换球后，上一球的击球冷却不会影响新球', !!pad.tryHit(newBall, {}));
 ok('挥拍加速出球', !!hit2 && V.len(fast.v) > 4.0, hit2 && ('speed=' + V.len(fast.v).toFixed(2)));
 
 /* ------------------------------------------------------------------ */
@@ -595,6 +597,19 @@ var graze = contacts(V.makeBall([0,K.TABLE.NET_TOP+.013,.05],[0,.1,-4]),240);
 ok('碰到网绳的球减速后可以落到对面', graze[0]?.type==='net' &&
   graze.some(e=>e.type==='bounce' && e.side==='ai'));
 var edge = contacts(V.makeBall([K.TABLE.HALF_W+.012,1.01,.90],[0,-1,0]),240);
+var returningToNet = V.makeBall([.24,.91,1.11],[0,-.05,-.33],[-110,0,0],{lastTouch:'ai'});
+var besideTable = {x:K.TABLE.HALF_W+.27,z:1.20,vx:-2.8,vz:0};
+for(var s=0;s<14;s++)court.movePlayer(besideTable,{move:[-1,0]},K.FIXED_DT);
+ok('人在球台侧边时横移遇桌沿停下，位置不会被弹回端线',
+  besideTable.x>=K.TABLE.HALF_W+.26 && Math.abs(besideTable.z-1.20)<.001);
+var receivedBounce = {state:'rally',rally:{expectSide:'player',landed:true}};
+ok('球已在己方落台，旋回球网时仍可在够得着的位置回击',
+  !!court.sampleContact(returningToNet,receivedBounce,'player',.22,(ball,t)=>
+    t>=.032 && court.returnReach(court.stance(),ball.p,'forehand','right') && {t}));
+var illegalFirstLanding = V.makeBall([.24,.841,.72],[0,-1,2.5],[0,0,0],{lastTouch:'ai',serve:true});
+var waitingForBothBounces = {state:'rally',servePending:true,rally:{expectSide:'player',landed:false,server:'ai',serveBounces:[]}};
+ok('预测接发球时，第一跳直接落接球方属于发球失误',
+  !court.sampleContact(illegalFirstLanding,waitingForBothBounces,'player',.3,()=>true));
 ok('真实擦到上缘才算弹台，且弹向桌外', edge[0]?.type==='bounce' && edge[0]?.edge &&
   edge.find(e=>e.type==='out')?.p[0] > K.TABLE.HALF_W+.04);
 var missEdge = contacts(V.makeBall([K.TABLE.HALF_W+.024,1.01,.90],[0,-1,0]),240);
@@ -611,6 +626,8 @@ netReturn.onEvent({type:'bounce',side:'ai'});
 netReturn.onEvent({type:'bounce',side:'player'});
 var repeatHit = netReturn.onHit('ai');
 ok('同一人不能连续击球', repeatHit?.point && repeatHit.winner==='player');
+ok('同一挥拍中的无意二次接触不会被判故意连击',
+  netReturn.onHit('ai',null,undefined,{deliberate:false})===null);
 netReturn.onHit('player');
 ok('回合擦网后在对方台面落球继续打', netReturn.onEvent({type:'net'})===null &&
   netReturn.onEvent({type:'bounce',side:'ai'})===null && court.receiverReady(netReturn,'ai'));
@@ -639,6 +656,46 @@ rotation.nextPoint();
 ok('11 比 10 未结束，改为另一人发一球', !rotation.over && rotation.server==='ai');
 rotation.award('player');
 ok('12 比 10 领先两分才获胜', rotation.over && rotation.winner==='player');
+
+var series = new PP.rules.Rules({firstServer:'player',bestOf:3});
+function awardEach(rules,winner,count) {
+  for(var n=0;n<count;n++){rules.award(winner);if(rules.state==='point')rules.nextPoint();}
+}
+awardEach(series,'player',11);
+var changeGame = series.state==='game' && !series.over && series.nextGame?.();
+ok('三局两胜，第 2 局交换首发和球台两端', changeGame && series.server==='ai' && series.playerEnd===-1);
+if(changeGame){awardEach(series,'ai',11);series.nextGame();awardEach(series,'player',5);}
+ok('决胜局先到 5 分立即换边且不改变换发次序', changeGame && series.playerEnd===-1 && series.server==='player');
+
+var expedite = new PP.rules.Rules({firstServer:'ai'});
+expedite.aiServe();
+ok('有效比赛时间满 10 分钟且未到 18 分，暂停本分并改为每分换发',
+  expedite.elapse?.(600)?.let && expedite.snapshot().servesPerTurn===1);
+if(expedite.expedite){
+  expedite.onEvent({type:'bounce',side:'ai'});
+  expedite.onEvent({type:'bounce',side:'player'});
+  for(var k=0;k<13;k++){
+    expedite.onHit('player');
+    if(k<12){expedite.onEvent({type:'bounce',side:'ai'});expedite.onHit('ai');expedite.onEvent({type:'bounce',side:'player'});}
+  }
+}
+ok('轮换发球法下，第十三次回球合法落台后接发方得分',
+  expedite.onEvent({type:'bounce',side:'ai'})?.winner==='player');
+
+var obstructed = new PP.rules.Rules({firstServer:'ai'});
+obstructed.aiServe();obstructed.onEvent({type:'bounce',side:'ai'});obstructed.onEvent({type:'net'});
+ok('擦网发球被接球方在桌面上方提前挡住，重发',
+  obstructed.onHit('player',V.makeBall([.1,.81,1],[0,-1,1]))?.let);
+ok('发球未落对方台就已飞过端线，接球方得分',
+  obstructed.onHit('player',V.makeBall([.1,.81,1.55],[0,-1,1]))?.winner==='player');
+ok('回合球越过接球端的端线后仍未落台，立即判出界分',
+  obstructed.onFlight(V.makeBall([.1,.81,1.55],[0,-1,1]))?.winner==='player');
+var timerMatch = new PP.match.Match({firstServer:'ai',bestOf:3});
+timerMatch.rules.aiServe();
+timerMatch.rules.playedSeconds=599.997;
+var countdownLet=playTicks(timerMatch,4);
+ok('比赛走完十分钟时通过正常流程中断并保留当前发球方',
+  countdownLet.some(e=>e.type==='let'&&e.server==='ai') && timerMatch.rules.state==='let');
 
 var realLet = new PP.match.Match({firstServer:'ai',autoServeDelay:2});
 realLet.rules.aiServe();

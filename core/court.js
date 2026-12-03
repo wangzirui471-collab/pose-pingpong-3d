@@ -33,7 +33,12 @@
     }
     var blend = 1 - Math.exp(-dt * 19);
     var x = V.clamp(feet.x + (feet.vx + (dx - feet.vx) * blend) * dt, -1.60, 1.60);
-    var nearTable = Math.abs(x) < T.HALF_W + 0.26 ? 1.66 : 1.12;
+    var sideEdge = T.HALF_W + .26;
+    // 球桌对横移和前进都形成阻挡，从侧边贴近时先停在桌沿。
+    if (feet.z < 1.66 && Math.abs(feet.x) >= sideEdge && Math.abs(x) < sideEdge) {
+      x = Math.sign(feet.x) * sideEdge;
+    }
+    var nearTable = Math.abs(x) < sideEdge ? 1.66 : 1.12;
     var z = V.clamp(feet.z + (feet.vz + (dz - feet.vz) * blend) * dt, nearTable, 3.16);
     feet.vx = (x - feet.x) / dt;
     feet.vz = (z - feet.z) / dt;
@@ -51,13 +56,16 @@
     var sign = receiver === 'player' ? 1 : -1;
     var toss = rules.state === 'toss';
     var legal = receiverReady(rules, receiver);
+    var pendingServe = rules.servePending;
+    var firstServeBounce = pendingServe && rules.rally.serveBounces.length === 0;
     var ghost = V.makeBall(ball.p, ball.v, ball.w);
     ghost.netTouched = ball.netTouched;
     var playerTurn = receiver === 'player';
     var step = playerTurn ? K.FIXED_DT : 1 / 120;
     for (var i = 0; i * step <= maxTime && ghost.alive; i++) {
       var t = i * step;
-      if ((!playerTurn || i % 2 === 0) && sign * ghost.p[2] > 0.21 && ((legal && ghost.v[2] * sign > 0.03) ||
+      // 落台后，只要球仍在可击球范围内，回旋或擦边造成的反向运动也允许回击。
+      if ((!playerTurn || i % 2 === 0) && sign * ghost.p[2] > 0.21 && (legal ||
           (toss && ghost.v[1] < -0.08 && (rules.toss.maxY >= rules.toss.startY + K.SERVE_TOSS_MIN || t > 0.02)))) {
         var result = visit(ghost, t);
         if (result) return result;
@@ -66,11 +74,13 @@
       for (var event of events) {
         if (event.type === 'net') continue;
         if (event.type !== 'bounce') return null;
-        if (event.side === receiver && !legal) {
-          if (rules.servePending && ghost.netTouched) return null;
-          legal = true;
+        if (firstServeBounce) {
+          if (event.side !== rules.rally.server) return null;
+          firstServeBounce = false;
+          continue;
         }
-        else if (legal || !rules.servePending) return null;
+        if (event.side !== receiver || legal || (pendingServe && ghost.netTouched)) return null;
+        legal = true;
       }
     }
     return null;

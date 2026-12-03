@@ -38,12 +38,28 @@ def read_accessor(gltf, buffer, key, components):
                       offset=offset, strides=(stride, dtype.itemsize))
 
 
+def face_primitive(gltf):
+    candidates = []
+    for mesh in gltf["meshes"]:
+        mesh_name = (mesh.get("name") or "").lower()
+        for part in mesh["primitives"]:
+            mat = gltf["materials"][part["material"]]
+            mat_name = (mat.get("name") or "").lower()
+            pbr = mat.get("pbrMetallicRoughness", {})
+            if "baseColorTexture" not in pbr:
+                continue
+            if "多角度拟合头模" in mesh_name:
+                return part
+            if not any(tag in mat_name or tag in mesh_name for tag in ("头发", "发丝", "hair", "strand")):
+                candidates.append(part)
+    if candidates:
+        return candidates[0]
+    raise RuntimeError("GLB 中未找到面部纹理图元")
+
+
 def surface_map(gltf, buffer):
     # 找到使用面部纹理的网格，把三维表面位置插值到 UV 像素。
-    primitive = next(
-        part for mesh in gltf["meshes"] for part in mesh["primitives"]
-        if "baseColorTexture" in gltf["materials"][part["material"]]["pbrMetallicRoughness"]
-    )
+    primitive = face_primitive(gltf)
     points = read_accessor(gltf, buffer, primitive["attributes"]["POSITION"], 3)
     uv = read_accessor(gltf, buffer, primitive["attributes"]["TEXCOORD_0"], 2) * SIZE - .5
     indices = read_accessor(gltf, buffer, primitive["indices"], 1).reshape(-1, 3)
@@ -85,14 +101,15 @@ def project_portrait(color, portrait, px, py, front):
     tone = np.clip((151 / np.maximum(55, luma))**.36, .88, 1.13)
     sampled = np.clip(sampled * tone[:, None], 0, 255)
     brow_to_chin = smooth(180, 211, py) * (1 - smooth(402, 434, py))
-    cheeks = 1 - smooth(101, 140, np.abs(px - 315))
+    # 正面图在耳前和下颌侧边慢慢交给底材，避免把照片侧边的阴影贴成一道黑线。
+    cheeks = 1 - smooth(77, 128, np.abs(px - 315))
     # 额头从发型几何接收轮廓，避免把参考里的旧刘海又画在皮肤上。
     hair_shadow = (1 - smooth(39, 91, sampled.mean(axis=1))) * (1 - smooth(202, 230, py))
     # 侧脸投影接近原始正面图的轮廓时，避开像素里混入的深色背景。
     value = sampled.mean(axis=1)
     skin_warmth = sampled[:, 0] - sampled[:, 2]
-    side = smooth(63, 112, np.abs(px - 315))
-    backdrop = (1 - smooth(5, 28, skin_warmth)) * (1 - smooth(75, 118, value))
+    side = smooth(50, 98, np.abs(px - 315))
+    backdrop = (1 - smooth(10, 34, skin_warmth)) * (1 - smooth(86, 133, value))
     weight = front * brow_to_chin * cheeks * (1 - hair_shadow) * (1 - side * backdrop)
     color += (sampled - color) * weight[:, None]
 
@@ -131,8 +148,7 @@ def paint_surface(key, surface, portrait):
     return output.getvalue()
 
 
-def build_head(key, path, portrait):
-    data = path.read_bytes()
+def unpack_glb(data):
     assert struct.unpack_from("<4sII", data) == (b"glTF", 2, len(data))
     json_size, json_kind = struct.unpack_from("<I4s", data, 12)
     assert json_kind == b"JSON"
@@ -141,15 +157,19 @@ def build_head(key, path, portrait):
     assert bin_kind == b"BIN\0" and bin_start + 8 + bin_size == len(data)
     gltf = json.loads(data[20:bin_start])
     buffer = data[bin_start + 8:]
-    assert len(gltf["buffers"]) == len(gltf["images"]) == 1
-    image = gltf["images"][0]
-    view_target = image["bufferView"]
-    texture = paint_surface(key, surface_map(gltf, buffer), portrait)
-    image.update(mimeType="image/jpeg", name="原创球员肤色纹理")
+    return gltf, buffer
+
+
+def view_bytes(gltf, buffer, index):
+    view = gltf["bufferViews"][index]
+    start = view.get("byteOffset", 0)
+    return buffer[start:start + view["byteLength"]]
+
+
+def pack_glb(gltf, buffer, replacements):
     packed = bytearray()
     for i, view in enumerate(gltf["bufferViews"]):
-        start = view.get("byteOffset", 0)
-        value = texture if i == view_target else buffer[start:start + view["byteLength"]]
+        value = replacements[i] if i in replacements else view_bytes(gltf, buffer, i)
         view.update(byteOffset=len(packed), byteLength=len(value))
         packed.extend(value)
         packed.extend(b"\0" * (-len(packed) % 4))
@@ -163,17 +183,66 @@ def build_head(key, path, portrait):
     ))
 
 
+def face_accessors(gltf):
+    face = face_primitive(gltf)
+    return {**face["attributes"], "indices": face["indices"]}
+
+
+def build_head(key, path, portrait, preserve=None, refresh_face=False):
+    gltf, buffer = unpack_glb(path.read_bytes())
+    assert len(gltf["buffers"]) == 1 and len(gltf["images"]) >= 1
+    face = face_primitive(gltf)
+    face_mat = gltf["materials"][face["material"]]
+    face_tex = face_mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+    face_img_idx = gltf["textures"][face_tex]["source"]
+    image = gltf["images"][face_img_idx]
+    if preserve is None:
+        texture = paint_surface(key, surface_map(gltf, buffer), portrait)
+        replacements = {}
+    else:
+        # 只替换头发时保留公开版的网格、UV 和皮肤贴图，避免重新投影改变面孔。
+        old, old_buffer = unpack_glb(preserve.read_bytes())
+        texture = (paint_surface(key, surface_map(old, old_buffer), portrait) if refresh_face else
+                   view_bytes(old, old_buffer, old["images"][0]["bufferView"]))
+        replacements = {}
+        old_face = face_accessors(old)
+        for attribute, index in face_accessors(gltf).items():
+            view = gltf["accessors"][index]["bufferView"]
+            old_accessor = old["accessors"][old_face[attribute]]
+            old_view = old_accessor["bufferView"]
+            assert "byteStride" not in old["bufferViews"][old_view]
+            replacements[view] = view_bytes(old, old_buffer, old_view)
+            gltf["accessors"][index] = dict(old_accessor, bufferView=view)
+    image.update(mimeType="image/jpeg", name="原创球员肤色纹理")
+    replacements[image["bufferView"]] = texture
+
+    # 为发丝发卡材质写入标准 MASK 透明裁剪和双面渲染属性，确保 Three.js 锐利通透
+    for mat_idx, mat in enumerate(gltf["materials"]):
+        if mat_idx == face["material"]:
+            continue
+        pbr = mat.get("pbrMetallicRoughness", {})
+        mat_name = mat.get("name", "")
+        if "baseColorTexture" in pbr or "发丝" in mat_name or "strand" in mat_name.lower():
+            mat["alphaMode"] = "MASK"
+            mat["alphaCutoff"] = 0.22
+            mat["doubleSided"] = True
+    return pack_glb(gltf, buffer, replacements)
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("model_dir", type=Path)
     cli.add_argument("--portraits", type=Path, default=ROOT / "assets" / "face-paint",
                      help="已对齐到模型相机的原创正脸参考目录")
+    cli.add_argument("--preserve-heads", type=Path, help="发型更新时保留这个目录下的网页面孔数据")
+    cli.add_argument("--refresh-face-tones", action="store_true", help="保留面部网格，重新校正照片投影的脸侧过渡")
     args = cli.parse_args()
     target = ROOT / "assets" / "heads"
     target.mkdir(parents=True, exist_ok=True)
     for key, (name, _) in PLAYERS.items():
         portrait = args.portraits / f"{key}.jpg"
-        model = build_head(key, args.model_dir / f"{name}-头模.glb", portrait)
+        preserve = args.preserve_heads / f"{key}.glb" if args.preserve_heads else None
+        model = build_head(key, args.model_dir / f"{name}-头模.glb", portrait, preserve, args.refresh_face_tones)
         (target / f"{key}.glb").write_bytes(model)
         print(key, len(model), "bytes")
 

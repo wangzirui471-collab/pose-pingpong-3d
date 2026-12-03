@@ -15,27 +15,59 @@
     this.gameTo = opts.gameTo || K.GAME_TO;
     this.winBy = opts.winBy || K.WIN_BY;
     this.firstServer = opts.firstServer || 'player';
+    this.bestOf = [1,3,5,7].includes(opts.bestOf) ? opts.bestOf : 1;
     this.reset();
   }
 
   Rules.prototype.reset = function () {
-    this.state = 'ready';
-    this.server = this.firstServer;
-    this.score = { player: 0, ai: 0 };
-    this.pointsPlayed = 0;
+    this.gameWins = {player:0,ai:0};
+    this.games = [];
+    this.gameFirstServer = this.firstServer;
+    this.playerEnd = 1;
     this.over = false;
     this.winner = null;
+    this.expedite = false;
+    this._resetGame();
+  };
+
+  Rules.prototype._resetGame = function () {
+    this.state = 'ready';
+    this.server = this.gameFirstServer;
+    this.score = { player: 0, ai: 0 };
+    this.pointsPlayed = 0;
+    this.playedSeconds = 0;
+    this.deciderChangedEnds = false;
     this.lastReason = '';
     this.rally = null;
     this.toss = null;
     this.servePending = false;
   };
 
+  function otherPlayer(by){return by === 'player' ? 'ai' : 'player';}
+
+  Rules.prototype.nextGame = function () {
+    if (this.state !== 'game') return false;
+    this.gameFirstServer = otherPlayer(this.gameFirstServer);
+    this.playerEnd *= -1;
+    this._resetGame();
+    return true;
+  };
+
+  Rules.prototype.elapse = function (dt) {
+    if (this.expedite || this.pointsPlayed >= 18 || (this.state !== 'toss' && this.state !== 'rally')) return null;
+    this.playedSeconds += dt;
+    if (this.playedSeconds < 600) return null;
+    this.expedite = true;
+    return {let:true,reason:'启用轮换发球法，原发球方重发'};
+  };
+
   Rules.prototype.snapshot = function () {
     return {
       state: this.state, server: this.server,
-      serveNumber: this._deuce() ? 1 : this.pointsPlayed % 2 + 1,
-      servesPerTurn: this._deuce() ? 1 : 2,
+      serveNumber: (this.expedite || this._deuce()) ? 1 : this.pointsPlayed % 2 + 1,
+      servesPerTurn: (this.expedite || this._deuce()) ? 1 : 2,
+      bestOf:this.bestOf, gameNumber:this.games.length + (this.state==='over'||this.state==='game' ? 0 : 1),
+      gameWins:{player:this.gameWins.player,ai:this.gameWins.ai}, playerEnd:this.playerEnd, expedite:this.expedite,
       score: { player: this.score.player, ai: this.score.ai },
       over: this.over, winner: this.winner, reason: this.lastReason,
       rally: this.rally ? {
@@ -55,6 +87,7 @@
       landed: false,
       serveBounces: [],
       serveNet: false,
+      receiverReturns: 0,
       hits: 1
     };
     this.servePending = true;
@@ -102,7 +135,7 @@
   };
 
   /* 击球事件。返回 {point, winner, reason} 或 null（正常继续）。 */
-  Rules.prototype.onHit = function (by, ball, contactVy) {
+  Rules.prototype.onHit = function (by, ball, contactVy, contact) {
     if (this.state === 'toss') {
       if (by !== this.server) return { point:true, winner:this.server, reason:'接发球方提前触球' };
       if (!this.tossLegal(ball, contactVy)) {
@@ -114,17 +147,24 @@
     }
     if (this.state !== 'rally' || !this.rally) return null;
     if (by === this.rally.lastHit) {
-      return { point: true, winner: by === 'player' ? 'ai' : 'player', reason: '连击' };
+      if (contact?.deliberate === false) return null;
+      return { point: true, winner: otherPlayer(by), reason: '故意连续击球' };
     }
     // 必须在己方半台弹起后才能回击（拦击未落台的球判失分）
     if (!this.rally.landed) {
-      return { point: true, winner: by === 'player' ? 'ai' : 'player', reason: '球未落台即回击' };
+      var p = ball?.p, ownSign = by === 'player' ? 1 : -1;
+      if (p && p[2]*ownSign > K.TABLE.HALF_L+K.BALL.RADIUS) {
+        return {point:true,winner:by,reason:'来球越过端线前未落台'};
+      }
+      if (this.servePending && this.rally.serveNet) return {let:true,reason:'发球擦网后被接发方阻挡'};
+      return { point: true, winner: otherPlayer(by), reason: '球未落台即阻挡' };
     }
     this.rally.lastHit = by;
     this.rally.expectSide = (by === 'player' ? 'ai' : 'player');
     this.rally.landed = false;
     this.rally.serveBounces = [];
     this.rally.hits++;
+    if (this.expedite && by !== this.rally.server) this.rally.receiverReturns++;
     return null;
   };
 
@@ -172,6 +212,9 @@
     if (!r.landed) {
       if (ev.side === r.expectSide) {
         r.landed = true;
+        if (this.expedite && r.receiverReturns >= 13 && hitter !== r.server) {
+          return {point:true,winner:hitter,reason:'轮换发球法：接发方完成第 13 次合法回球'};
+        }
         return null;
       }
       return { point:true, winner:opponent, reason:'回球未落到对方半台' };
@@ -180,12 +223,20 @@
     return { point: true, winner: hitter, reason: '对方漏接（两次弹跳）' };
   };
 
+  Rules.prototype.onFlight = function (ball) {
+    if (this.state !== 'rally' || this.rally.landed) return null;
+    var receiver = otherPlayer(this.rally.lastHit);
+    var sign = receiver === 'player' ? 1 : -1;
+    return ball.p[2]*sign > K.TABLE.HALF_L+K.BALL.RADIUS && ball.v[2]*sign > 0
+      ? {point:true,winner:receiver,reason:'来球越过端线前未落台'} : null;
+  };
+
   Rules.prototype._deuce = function () {
     return this.score.player >= this.gameTo - 1 && this.score.ai >= this.gameTo - 1;
   };
 
   Rules.prototype.award = function (winner, reason) {
-    if (this.over || this.state === 'point') return;
+    if (this.over || this.state === 'point' || this.state === 'game') return;
     winner = winner === 'player' ? 'player' : 'ai';
     this.score[winner]++;
     this.pointsPlayed++;
@@ -196,18 +247,24 @@
 
     var p = this.score.player, a = this.score.ai;
     if ((p >= this.gameTo || a >= this.gameTo) && Math.abs(p - a) >= this.winBy) {
-      this.over = true;
-      this.winner = winner;
-      this.state = 'over';
+      this.games.push({player:p,ai:a});
+      this.gameWins[winner]++;
+      this.over = this.gameWins[winner] > this.bestOf / 2;
+      this.winner = this.over ? winner : null;
+      this.state = this.over ? 'over' : 'game';
       return;
     }
     // 换发：每 2 分换一次；10:10 后每分换发
-    var swap = this._deuce() || this.pointsPlayed % 2 === 0;
-    if (swap) this.server = this.server === 'player' ? 'ai' : 'player';
+    var swap = this.expedite || this._deuce() || this.pointsPlayed % 2 === 0;
+    if (swap) this.server = otherPlayer(this.server);
+    if (this.games.length === this.bestOf - 1 && !this.deciderChangedEnds && Math.max(p,a) === 5) {
+      this.deciderChangedEnds = true;
+      this.playerEnd *= -1;
+    }
   };
 
   Rules.prototype.nextPoint = function () {
-    if (this.over) return false;
+    if (this.over || this.state === 'game') return false;
     this.state = 'ready';
     this.rally = null;
     this.toss = null;

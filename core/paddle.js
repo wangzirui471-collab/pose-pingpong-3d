@@ -22,6 +22,7 @@
     this.quality = 1;
     this.spinBias = [0, 0, 0];
     this.lastHitAt = -10;
+    this.lastBall = null;
     this.swinging = false;
   }
 
@@ -59,7 +60,7 @@
   Paddle.prototype.tryHit = function (ball, opts) {
     opts = opts || {};
     if (!ball || !ball.alive) return null;
-    if ((ball.t - this.lastHitAt) < K.HIT_COOLDOWN) return null;
+    if (ball === this.lastBall && (ball.t - this.lastHitAt) < K.HIT_COOLDOWN) return null;
     if (this.owner === ball.lastTouch) return null;   // 不能连击
 
     var n = this.n;
@@ -126,6 +127,7 @@
     ball.meta = ball.meta || {};
     ball.meta.lastHitAt = ball.t;
     this.lastHitAt = ball.t;
+    this.lastBall = ball;
     return {
       type: 'hit', by: this.owner, p: V.copy3(ball.p),
       speed: V.len(out), spin: V.copy3(spin), paddleSpeed: V.len(this.v)
